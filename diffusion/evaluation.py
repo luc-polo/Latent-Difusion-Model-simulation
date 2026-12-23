@@ -1,0 +1,86 @@
+"""L'évaluation seule consulte les paramètres réels ou les étiquettes."""
+import csv
+
+import numpy as np
+
+from .donnees import second_temoin
+from .metriques import calibrer, comparer, erreurs, extraire, proportions, valides
+
+
+def ecrire_csv(chemin, lignes):
+    with chemin.open("w", newline="", encoding="utf-8") as fichier:
+        tableau = csv.DictWriter(fichier, fieldnames=list(lignes[0]))
+        tableau.writeheader()
+        tableau.writerows(lignes)
+
+
+def resumer(lignes):
+    """Une ligne par facteur et budget. L'écart-type est celui de l'échantillon."""
+    groupes = {}
+    for ligne in lignes:
+        groupes.setdefault((ligne["facteur"], ligne["pas"]), []).append(ligne)
+    for (facteur, pas), groupe in groupes.items():
+        resume = dict(facteur=facteur, pas=pas, graines=len(groupe))
+        if "validite_pct" in groupe[0]:
+            resume["graines_avec_valides"] = sum(ligne["validite_pct"] > 0 for ligne in groupe)
+        for cle in groupe[0]:
+            if cle in ("facteur", "pas", "graine"):
+                continue
+            valeurs = [ligne[cle] for ligne in groupe if np.isfinite(ligne[cle])]
+            resume[cle + "_moyenne"] = np.mean(valeurs) if valeurs else np.nan
+            resume[cle + "_ecart_type"] = np.std(valeurs, ddof=1) if len(valeurs) > 1 else np.nan
+        yield resume
+
+
+class EvaluationPacman:
+    def __init__(self, reglages, validation, test, dossier):
+        self.centres = reglages.centres
+        calibration = extraire(validation.images)
+        self.seuil = calibrer(calibration, reglages.quantile_iou)
+        self.test = extraire(test.images)
+        self.reference = valides(self.test, self.seuil)
+        autre = second_temoin(reglages)
+        self.temoin, _ = self.mesurer(autre.images)
+        self.temoin["invalides_test_pct"] = 100 * (1 - len(self.reference) / len(self.test))
+        for i, part in enumerate(proportions(self.reference, self.centres), start=1):
+            self.temoin[f"mode_{i}_test_pct"] = 100 * part
+        ecrire_csv(dossier / "references.csv", [self.temoin])
+
+        bilan = dict(seuil_iou=self.seuil,
+                     invalides_validation_pct=100 * (1 - len(valides(calibration, self.seuil)) / len(calibration)),
+                     invalides_test_pct=self.temoin["invalides_test_pct"],
+                     **erreurs(self.test, test.verite, self.seuil))
+        ecrire_csv(dossier / "extraction.csv", [bilan])
+        print(f"Seuil IoU {self.seuil:.4f} · test {bilan['invalides_test_pct']:.2f} % invalides"
+              f" · témoin {self.temoin['invalides_pct']:.2f} % invalides", flush=True)
+
+    def mesurer(self, images):
+        mesures = extraire(images)
+        formes = valides(mesures, self.seuil)
+        bilan = comparer(mesures, self.test, self.seuil)
+        bilan["n_valides"] = len(formes)
+        for i, part in enumerate(proportions(formes, self.centres), start=1):
+            bilan[f"mode_{i}_pct"] = 100 * part
+        return bilan, formes
+
+
+def evaluer_fashion(images, images_test, etiquettes_test):
+    """Extension prévue pour les futures métriques Fashion-MNIST."""
+    return {}
+
+
+class EvaluationFashion:
+    reference = None
+    temoin = None
+
+    def __init__(self, test):
+        self.test = test
+
+    def mesurer(self, images):
+        return evaluer_fashion(images, self.test.images, self.test.verite), None
+
+
+def preparer_evaluation(reglages, validation, test, dossier):
+    if reglages.donnees == "fashion_mnist":
+        return EvaluationFashion(test)
+    return EvaluationPacman(reglages, validation, test, dossier)
