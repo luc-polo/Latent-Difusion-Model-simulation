@@ -14,6 +14,20 @@ def ecrire_csv(chemin, lignes):
         tableau.writerows(lignes)
 
 
+def temps_par_modele(lignes, reglages):
+    """Les quatre budgets DDIM partagent un seul entraînement par graine et facteur."""
+    couples = {(ligne["graine"], ligne["facteur"]): ligne for ligne in lignes}
+    for (graine, facteur), ligne in couples.items():
+        for nom, cle, etapes in (("VAE", "autoencodeur_s", reglages.mises_a_jour_ae),
+                                 ("U-Net", "unet_s", reglages.mises_a_jour_unet)):
+            if nom == "VAE" and facteur == 1:
+                continue
+            secondes = ligne[cle]
+            yield dict(graine=graine, facteur=facteur, modele=nom, lot=reglages.lot,
+                       mises_a_jour=etapes, entrainement_s=secondes,
+                       ms_par_mise_a_jour=1_000 * secondes / etapes)
+
+
 def resumer(lignes):
     """Une ligne par facteur et budget. L'écart-type est celui de l'échantillon."""
     groupes = {}

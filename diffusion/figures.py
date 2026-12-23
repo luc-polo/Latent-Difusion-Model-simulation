@@ -141,7 +141,11 @@ def _courbe(axe, reglages, groupes, cle, titre, selon_temps=False, temoin=None):
         axe.set_xticks(reglages.pas)
     axe.set(title=titre, xlabel="Temps par image (ms)" if selon_temps else "Pas DDIM")
     axe.grid(alpha=0.2)
-    axe.set_ylim(bottom=-2 if cle == "validite_pct" else 0, top=102 if cle == "validite_pct" else None)
+    if cle == "validite_pct":
+        axe.set_ylim(-2, 102)
+    else:
+        # Conserver toute la barre si l’écart-type dépasse la moyenne.
+        axe.set_ylim(bottom=min(0, axe.get_ylim()[0]))
 
 
 def _complement(taux):
@@ -215,6 +219,15 @@ def tracer(dossier, reglages, lignes, exemples, formes, reference, temoin=None):
         figure, axes = plt.subplots(2, 2, figsize=(12, 8), layout="constrained", sharex=True)
         for axe, (cle, titre) in zip(axes.flat, QUALITE.items()):
             _courbe(axe, reglages, groupes, cle, titre, selon_temps, temoin)
+        if selon_temps:
+            # Les temps des petits latents se superposent sur une échelle linéaire.
+            gauche, droite = axes[0, 0].dataLim.intervalx
+            if gauche > 0 and droite / gauche > 20:
+                axes[0, 0].set_xscale("log")
+                axes[0, 0].xaxis.set_major_locator(matplotlib.ticker.LogLocator(subs=(1, 2, 5)))
+                axes[0, 0].xaxis.set_major_formatter(matplotlib.ticker.StrMethodFormatter("{x:g}"))
+                for axe in axes.flat:
+                    axe.set_xlabel("Temps par image (ms, échelle logarithmique)")
         validite = axes[0, 0]
         validite.legend(ncols=2, loc="center" if reglages.essai else "best")
         validite.secondary_yaxis("right", functions=(_complement, _complement)).set_ylabel("Invalides (%)")

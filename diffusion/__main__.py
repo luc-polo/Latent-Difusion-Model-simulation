@@ -9,7 +9,7 @@ import torch
 
 from .donnees import charger
 from .entrainement import choisir_appareil, entrainer, sauvegarder
-from .evaluation import ecrire_csv, preparer_evaluation, resumer
+from .evaluation import ecrire_csv, preparer_evaluation, resumer, temps_par_modele
 from .figures import tracer
 from .generation import bruits_initiaux, generer
 from .reglages import configurer
@@ -69,6 +69,7 @@ def experience(reglages, dossier, appareil):
                 print(f"  {pas} pas · {duree:.2f} ms/image{rejet}", flush=True)
                 ecrire_csv(dossier / "mesures.csv", lignes)
 
+    ecrire_csv(dossier / "temps_entrainement.csv", list(temps_par_modele(lignes, reglages)))
     ecrire_csv(dossier / "synthese.csv", list(resumer(lignes)))
     tracer(dossier, reglages, lignes, exemples, formes, evaluation.reference, evaluation.temoin)
 
