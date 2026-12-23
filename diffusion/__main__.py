@@ -46,9 +46,13 @@ def experience(reglages, dossier, appareil):
             chemin = dossier / f"graine_{graine}" / f"f_{facteur}"
             chemin.mkdir(parents=True, exist_ok=True)
             ae, unet, statistiques, temps = entrainer(images, facteur, graine, reglages, chemin)
-            if graine == reglages.graines[0] and ae is not None:
-                originaux = torch.from_numpy(exemples["originaux"]).to(appareil)
-                exemples[f"reconstruction_{facteur}"] = ae.decoder(ae.encoder(originaux)[0]).cpu().numpy()
+            mse = np.nan  # Aucun autoencodeur en pixels.
+            if ae is not None:
+                originaux = torch.from_numpy(test.images).to(appareil)
+                reconstructions = torch.cat([ae.decoder(ae.encoder(x)[0]) for x in originaux.split(reglages.lot)])
+                mse = (reconstructions - originaux).square().mean().item()
+                if graine == reglages.graines[0]:
+                    exemples[f"reconstruction_{facteur}"] = reconstructions.cpu().numpy()[indices]
 
             bruits = bruits_initiaux(reglages, facteur, graine, appareil)
             for pas in reglages.pas:
@@ -60,13 +64,16 @@ def experience(reglages, dossier, appareil):
                     sauvegarder((sorties, duree), fichier)
                 mesures, retenues = evaluation.mesurer(sorties.numpy())
                 lignes.append(dict(graine=graine, facteur=facteur, pas=pas, temps_ms=duree,
-                                   **temps, **mesures))
+                                   mse_reconstruction=mse, **temps, **mesures))
                 if pas == 50:
                     formes[facteur, graine] = retenues
                     if graine == reglages.graines[0]:
                         exemples[f"generation_{facteur}"] = sorties[:8].numpy()
-                rejet = f" · {mesures['invalides_pct']:.2f} % invalides" if "invalides_pct" in mesures else ""
-                print(f"  {pas} pas · {duree:.2f} ms/image{rejet}", flush=True)
+                if reglages.donnees == "fashion_mnist":
+                    bilan = f"SW1 images {mesures['images_sw1']:.4f} · W1 contraste {mesures['contraste_w1']:.4f}"
+                else:
+                    bilan = f"{mesures['invalides_pct']:.2f} % invalides"
+                print(f"  {pas} pas · {duree:.2f} ms/image · {bilan}", flush=True)
                 ecrire_csv(dossier / "mesures.csv", lignes)
 
     ecrire_csv(dossier / "temps_entrainement.csv", list(temps_par_modele(lignes, reglages)))
@@ -81,9 +88,13 @@ def main():
     analyseur.add_argument("--essai", action="store_true", help="Valider la chaîne avec de petits effectifs")
     analyseur.add_argument("--reprendre", action="store_true", help="Réutiliser les sauvegardes compatibles")
     analyseur.add_argument("--sortie", type=Path, default=Path("resultats"), help="Dossier racine")
+    analyseur.add_argument("--facteurs", type=int, nargs="+", choices=(1, 2, 4, 6, 8),
+                           help="Facteurs à tester (par défaut : 1 2 4 6)")
     analyseur.add_argument("--poids-kl", type=float, help="Poids de la divergence KL du VAE")
     choix = analyseur.parse_args()
     reglages = configurer(choix.donnees, choix.essai)
+    if choix.facteurs:
+        reglages = replace(reglages, facteurs=tuple(dict.fromkeys(choix.facteurs)))
     if choix.poids_kl is not None:
         if not np.isfinite(choix.poids_kl) or choix.poids_kl < 0:
             analyseur.error("Le poids KL doit être positif ou nul et fini.")

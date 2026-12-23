@@ -7,10 +7,10 @@ from torch import nn
 from torch.nn import functional as F
 
 
-def _etage(couche, entree, sortie):
-    """Divise ou multiplie le côté par deux selon le sens de la convolution."""
+def _etage(couche, entree, sortie, pas=2):
+    """Divise ou multiplie le côté par le pas de la convolution."""
     return nn.Sequential(
-        couche(entree, sortie, 4, stride=2, padding=1), nn.GroupNorm(8, sortie), nn.SiLU()
+        couche(entree, sortie, pas + 2, stride=pas, padding=1), nn.GroupNorm(8, sortie), nn.SiLU()
     )
 
 
@@ -19,24 +19,31 @@ class Autoencodeur(nn.Module):
 
     def __init__(self, facteur):
         super().__init__()
-        if facteur not in (2, 4):
-            raise ValueError("L'autoencodeur exige un facteur 2 ou 4.")
+        if facteur not in (2, 4, 6, 8):
+            raise ValueError("L'autoencodeur exige un facteur 2, 4, 6 ou 8.")
         self.facteur = facteur
-        canaux = 32 if facteur == 2 else 64
+        canaux = 64 if facteur == 6 else 16 * facteur
+        pas = 3 if facteur == 6 else 2
+        # Ajouter le troisième étage sans renuméroter les couches des sauvegardes f=2 et f=4.
         self.encodeur = nn.Sequential(
             _etage(nn.Conv2d, 1, 32),
-            _etage(nn.Conv2d, 32, 64) if facteur == 4 else nn.Identity(),
+            _etage(nn.Conv2d, 32, 64, pas) if facteur >= 4 else nn.Identity(),
+            *([_etage(nn.Conv2d, 64, 128)] if facteur == 8 else []),
             nn.Conv2d(canaux, canaux, 3, padding=1), nn.GroupNorm(8, canaux), nn.SiLU(),
             nn.Conv2d(canaux, 2, 3, padding=1),
         )
         self.decodeur = nn.Sequential(
             nn.Conv2d(1, canaux, 3, padding=1), nn.GroupNorm(8, canaux), nn.SiLU(),
-            _etage(nn.ConvTranspose2d, 64, 32) if facteur == 4 else nn.Identity(),
+            *([_etage(nn.ConvTranspose2d, 128, 64)] if facteur == 8 else []),
+            _etage(nn.ConvTranspose2d, 64, 32, pas) if facteur >= 4 else nn.Identity(),
             _etage(nn.ConvTranspose2d, 32, 32),
             nn.Conv2d(32, 1, 3, padding=1),
         )
 
     def encoder(self, images):
+        # Pour f = 6, compléter 32 à 36 sans redimensionner ni perdre de pixels.
+        if self.facteur == 6:
+            images = F.pad(images, (2, 2, 2, 2), value=-1)
         # Le résidu affine une moyenne locale, pour garder les petits motifs.
         residu, log_variance = self.encodeur(images).chunk(2, dim=1)
         moyenne = F.avg_pool2d(images, self.facteur) + residu
@@ -49,7 +56,8 @@ class Autoencodeur(nn.Module):
 
     def decoder(self, latents):
         base = F.interpolate(latents, scale_factor=self.facteur, mode="nearest")
-        return (base + self.decodeur(latents)).tanh()
+        images = (base + self.decodeur(latents)).tanh()
+        return images[:, :, 2:-2, 2:-2] if self.facteur == 6 else images
 
     def forward(self, images):
         moyenne, log_variance = self.encoder(images)
@@ -77,7 +85,7 @@ class BlocResiduel(nn.Module):
 
 
 class UNet(nn.Module):
-    """Prédit le bruit sur une grille de 32, 16 ou 8 pixels de côté."""
+    """Prédit le bruit sur une grille de 32, 16, 8, 6 ou 4 pixels de côté."""
 
     def __init__(self):
         super().__init__()
@@ -103,7 +111,8 @@ class UNet(nn.Module):
         milieu = self.milieu(self.reduction_1(haut), codage)
         fond = self.fond(self.reduction_2(milieu), codage)
         # Récupérer les détails de chaque résolution lors de la remontée.
-        etat = self.retour_2(torch.cat((self.remontee_2(fond), milieu), dim=1), codage)
+        remontee = self.remontee_2(fond, output_size=milieu.shape)
+        etat = self.retour_2(torch.cat((remontee, milieu), dim=1), codage)
         etat = self.retour_1(torch.cat((self.remontee_1(etat), haut), dim=1), codage)
         # Aux niveaux très bruités, l'entrée approche déjà le bruit à prédire.
         return images_bruitees + self.sortie(etat)

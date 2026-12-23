@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 from .metriques import proportions
 
 
-COULEURS = {1: "#2356ad", 2: "#c75219", 4: "#00816e"}
+COULEURS = {1: "#2356ad", 2: "#c75219", 4: "#00816e", 6: "#b32851", 8: "#8742a6"}
 ENCRE = "#26344b"
 QUALITE = {
     "validite_pct": "Formes valides (%)",
@@ -75,7 +75,7 @@ def _centres(groupes, centres):
         for carte in cartes:
             carte.set_norm(matplotlib.colors.PowerNorm(0.5, vmin=0, vmax=maximum))
         figure.colorbar(cartes[0], ax=figure.axes[1:], label="Densité (% / px², échelle racine carrée)")
-        modes.legend(ncols=len(groupes))
+        modes.legend(ncols=len(groupes), loc="lower center", bbox_to_anchor=(0.5, 1))
     modes.set_xticks(indices, [f"({x:g}, {y:g})" for x, y in centres])
     modes.set(xlabel="Centre théorique le plus proche (px)", ylabel="Part des formes valides (%)")
     return figure
@@ -102,7 +102,7 @@ def _geometrie(groupes, reglages):
         angle.set(theta_direction=-1, xticks=secteurs[:24:6], rlabel_position=315)
         angle.plot(np.linspace(0, 2 * np.pi, 200), np.full(200, 100 / 24), "--", color=ENCRE)
         if not jeux:
-            rayon.text(0.5, 0.5, "Aucune forme valide", transform=rayon.transAxes, ha="center",
+            rayon.text(0.5, 0.85, "Aucune forme\nvalide", transform=rayon.transAxes, ha="center",
                        bbox=dict(facecolor="white", edgecolor="none"))
             continue
         for axe, colonne, bords in [(rayon, 2, classes), (angle, 3, secteurs)]:
@@ -152,15 +152,31 @@ def _complement(taux):
     return 100 - taux
 
 
+def _reconstruction(axe, reglages, groupes, facteurs):
+    # Une seule MSE par VAE, commune aux quatre budgets de génération.
+    for i, f in enumerate(facteurs):
+        valeur, ecart = _statistiques([ligne["mse_reconstruction"] for ligne in groupes[f, reglages.pas[0]]])
+        axe.errorbar(i, valeur, yerr=ecart, fmt="o", color=COULEURS[f], capsize=6, markersize=8)
+        axe.annotate(f"{valeur:.3g}".replace(".", ","), (i, valeur + ecart),
+                     xytext=(0, 8), textcoords="offset points", ha="center", color=COULEURS[f])
+    axe.set(title="Reconstruction du test", ylabel="MSE par pixel sur [−1, 1] · échelle log", yscale="log")
+    axe.set_xticks(range(len(facteurs)), [f"VAE · f = {f}" for f in facteurs])
+    axe.margins(x=0.45, y=0.2)
+    axe.grid(axis="y", alpha=0.25)
+
+
 def tracer(dossier, reglages, lignes, exemples, formes, reference, temoin=None):
     destination = dossier / "figures"
     destination.mkdir(parents=True, exist_ok=True)
     graines = reglages.graines
+    pacman = reglages.donnees == "pacman"
     resume = (f"Moyenne ± écart-type sur {len(graines)} graines" if len(graines) > 1
               else f"Graine {graines[0]}")
 
     def sauver(figure, nom, titre, note):
         prefixe = "ESSAI RAPIDE   ·   " if reglages.essai else ""
+        if not pacman:
+            prefixe += "Fashion-MNIST   ·   "
         figure.suptitle(prefixe + titre, color=ENCRE, weight="bold", fontsize=15)
         figure.supxlabel(note, color=ENCRE, fontsize=9)
         for extension in ("png", "pdf"):
@@ -170,7 +186,6 @@ def tracer(dossier, reglages, lignes, exemples, formes, reference, temoin=None):
     groupes = {(f, pas): [ligne for ligne in lignes if ligne["facteur"] == f and ligne["pas"] == pas]
                for f in reglages.facteurs for pas in reglages.pas}
     taux, bilan = {}, ""
-    pacman = reference is not None
     if pacman:
         rejet = 100 * (1 - len(reference) / reglages.n_test)
         premier = [ligne for ligne in lignes if ligne["graine"] == graines[0] and ligne["pas"] == 50]
@@ -198,8 +213,27 @@ def tracer(dossier, reglages, lignes, exemples, formes, reference, temoin=None):
             rejets = [np.mean([ligne["invalides_pct"] for ligne in groupes[f, p]]) for p in reglages.pas]
             note_temps += f"      f = {f}    " + " / ".join(f"{r:.1f}" for r in rejets)
     sauver(figure, "temps", "Temps de calcul", note_temps)
+
+    facteurs = [f for f in reglages.facteurs if f != 1]
+    figure, axes = plt.subplots(1, 3 if facteurs else 2, figsize=(14, 5), layout="constrained")
+    if facteurs:
+        _reconstruction(axes[0], reglages, groupes, facteurs)
     if not pacman:
+        images, contraste = axes[-2:]
+        _courbe(images, reglages, groupes, "images_sw1", "Images · Wasserstein-1 projetée", temoin=temoin)
+        _courbe(contraste, reglages, groupes, "contraste_w1", "Contraste local · Wasserstein-1", temoin=temoin)
+        figure.legend(*images.get_legend_handles_labels(), loc="outside right center", frameon=False)
+        sauver(figure, "qualite", "Écarts au jeu de test",
+               f"{resume}   ·   {reglages.n_generations} images par génération   ·   "
+               "Validation contre test en pointillés   ·   Plus bas = plus proche du test")
         return
+
+    moyenne, covariance = axes[-2:]
+    _courbe(moyenne, reglages, groupes, "erreur_moyenne_px", "Moyenne des centres · distance (px)", temoin=temoin)
+    _courbe(covariance, reglages, groupes, "erreur_covariance_px2", "Covariance · norme de Frobenius (px²)", temoin=temoin)
+    moyenne.legend(ncols=2, fontsize=9)
+    sauver(figure, "erreurs", "Reconstruction et erreurs sur la distribution des centres",
+           note_temps + "\nMSE sur tout le test   ·   Centres (x, y) des formes valides uniquement")
 
     distributions = [(f"Test · {len(reference)} valides\n{rejet:.1f} % invalides",
                       ENCRE, [reference] if len(reference) else [])]
@@ -229,7 +263,7 @@ def tracer(dossier, reglages, lignes, exemples, formes, reference, temoin=None):
                 for axe in axes.flat:
                     axe.set_xlabel("Temps par image (ms, échelle logarithmique)")
         validite = axes[0, 0]
-        validite.legend(ncols=2, loc="center" if reglages.essai else "best")
+        validite.legend(ncols=2, loc="center" if reglages.essai else "best", borderaxespad=1.4)
         validite.secondary_yaxis("right", functions=(_complement, _complement)).set_ylabel("Invalides (%)")
         for axe in axes[0]:
             axe.tick_params(labelbottom=True)

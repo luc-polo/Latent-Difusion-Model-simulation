@@ -10,8 +10,8 @@ def test_temps_sans_double_comptage():
         for graine in reglages.graines for facteur in reglages.facteurs for pas in reglages.pas
     ]
     temps = list(temps_par_modele(mesures, reglages))
-    assert len(temps) == 15
-    assert len({(t["graine"], t["facteur"], t["modele"]) for t in temps}) == 15
+    assert len(temps) == 21
+    assert len({(t["graine"], t["facteur"], t["modele"]) for t in temps}) == 21
     assert all(t["modele"] == "U-Net" for t in temps if t["facteur"] == 1)
-    assert sum(t["entrainement_s"] for t in temps) == 6 * 50 + 9 * 200
+    assert sum(t["entrainement_s"] for t in temps) == 9 * 50 + 12 * 200
     assert all(t["ms_par_mise_a_jour"] == 10 for t in temps)

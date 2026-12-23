@@ -2,6 +2,7 @@
 import csv
 
 import numpy as np
+from scipy.stats import wasserstein_distance
 
 from .donnees import second_temoin
 from .metriques import calibrer, comparer, erreurs, extraire, proportions, valides
@@ -78,23 +79,40 @@ class EvaluationPacman:
         return bilan, formes
 
 
-def evaluer_fashion(images, images_test, etiquettes_test):
-    """Extension prévue pour les futures métriques Fashion-MNIST."""
-    return {}
+def evaluer_fashion(images, images_test, etiquettes_test=None):
+    """Comparer deux distributions d'images sans appariement ni étiquettes."""
+    # Mêmes projections unitaires pour les témoins, tous les facteurs et toutes les graines.
+    directions = np.random.default_rng(2026).standard_normal((28 * 28, 128))
+    directions /= np.linalg.norm(directions, axis=0)
+
+    def decrire(lot):
+        pixels = lot[:, 0, 2:-2, 2:-2]  # Retirer le cadre ajouté par preparer_fashion.
+        projections = pixels.reshape(len(lot), -1) @ directions
+        contraste = sum(np.abs(np.diff(pixels, axis=a)).mean(axis=(1, 2)) for a in (1, 2)) / 2
+        return projections, contraste
+
+    projections, contraste = decrire(images)
+    reference, contraste_test = decrire(images_test)
+    return dict(
+        images_sw1=np.mean([wasserstein_distance(x, y) for x, y in zip(projections.T, reference.T)]),
+        contraste_w1=wasserstein_distance(contraste, contraste_test),
+    )
 
 
 class EvaluationFashion:
     reference = None
-    temoin = None
 
-    def __init__(self, test):
-        self.test = test
+    def __init__(self, reglages, validation, test, dossier):
+        self.test = test.images
+        # Le bruit d'échantillonnage dépend de l'effectif, en particulier en mode essai.
+        self.temoin, _ = self.mesurer(validation.images[:reglages.n_generations])
+        ecrire_csv(dossier / "references.csv", [self.temoin])
 
     def mesurer(self, images):
-        return evaluer_fashion(images, self.test.images, self.test.verite), None
+        return evaluer_fashion(images, self.test), None
 
 
 def preparer_evaluation(reglages, validation, test, dossier):
     if reglages.donnees == "fashion_mnist":
-        return EvaluationFashion(test)
+        return EvaluationFashion(reglages, validation, test, dossier)
     return EvaluationPacman(reglages, validation, test, dossier)

@@ -11,11 +11,11 @@ def verifier_gradients(reseau):
         assert torch.isfinite(parametre.grad).all(), nom
 
 
-@pytest.mark.parametrize("facteur", (1, 2, 4))
+@pytest.mark.parametrize("facteur", (1, 2, 4, 6, 8))
 def test_dimensions_et_retropropagation(facteur):
     autoencodeur, unet = construire(facteur)
     images = torch.randn(2, 1, 32, 32).tanh()
-    cote = 32 // facteur
+    cote = 6 if facteur == 6 else 32 // facteur
     forme = (2, 1, cote, cote)
     if facteur == 1:
         assert autoencodeur is None
@@ -31,7 +31,7 @@ def test_dimensions_et_retropropagation(facteur):
         bloc.register_forward_hook(lambda module, entrees, sortie: niveaux.append(sortie.shape))
     prediction = unet(torch.randn(forme), torch.tensor([0, 999]))
     assert prediction.shape == forme
-    # Avec f = 4, la grille atteint 2 × 2 au fond du U-Net.
+    # Avec f = 6 ou 8, la grille atteint 1 × 1 au fond du U-Net.
     assert niveaux == [(2, 32 * d, cote // d, cote // d) for d in (1, 2, 4)]
     F.mse_loss(prediction, torch.randn(forme)).backward()
     verifier_gradients(unet)
@@ -44,7 +44,7 @@ def test_meme_unet_pour_tous_les_facteurs():
         return unet
 
     reference = initialiser(1)
-    for facteur in (2, 4):
+    for facteur in (2, 4, 6, 8):
         unet = initialiser(facteur)
         assert type(unet) is type(reference)
         assert repr(unet) == repr(reference)

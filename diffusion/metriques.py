@@ -122,10 +122,16 @@ def comparer(mesures, reference, seuil):
     bilan = dict(
         invalides_pct=100 - taux, validite_pct=taux, positions_px=np.nan,
         rayons_px=np.nan, angles_tv=np.nan, angles_tv_ref=np.nan,
+        erreur_moyenne_px=np.nan, erreur_covariance_px2=np.nan,
     )
     if len(formes):
         bilan["angles_tv"] = np.abs(_secteurs(formes) - 1 / 24).sum() / 2
     if len(formes) and len(temoins):
+        centres, cible = formes[:, :2], temoins[:, :2]
+        bilan["erreur_moyenne_px"] = np.linalg.norm(centres.mean(0) - cible.mean(0))
+        if min(len(centres), len(cible)) >= 2:
+            ecart = np.cov(centres.T) - np.cov(cible.T)
+            bilan["erreur_covariance_px2"] = np.linalg.norm(ecart, "fro")
         # Moyenne des distances W1 sur 128 directions déterministes du demi-cercle.
         angles = np.arange(128) * np.pi / 128
         directions = np.column_stack((np.cos(angles), np.sin(angles)))

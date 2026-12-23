@@ -8,7 +8,7 @@ from .entrainement import synchroniser
 
 
 def bruits_initiaux(reglages, facteur, graine, appareil):
-    cote = 32 // facteur
+    cote = (32 + facteur - 1) // facteur
     hasard = torch.Generator().manual_seed(10_000 + graine)
     return torch.randn(reglages.n_generations, 1, cote, cote, generator=hasard).to(appareil)
 

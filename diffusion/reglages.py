@@ -21,7 +21,7 @@ class Reglages:
     rayon_max: float = 5.5
     quantile_iou: float = 0.01
 
-    facteurs: tuple = (1, 2, 4)
+    facteurs: tuple = (1, 2, 4, 6)
     graines: tuple = (0, 1, 2)
     lot: int = 64
     mises_a_jour_ae: int = 5_000

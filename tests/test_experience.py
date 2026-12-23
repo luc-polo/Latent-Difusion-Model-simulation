@@ -13,14 +13,14 @@ from diffusion.reglages import configurer
 
 def test_plan_complet():
     r = configurer()
-    assert r.graines == (0, 1, 2) and r.facteurs == (1, 2, 4)
+    assert r.graines == (0, 1, 2) and r.facteurs == (1, 2, 4, 6)
     assert r.pas == (10, 25, 50, 100) and r.niveaux == 1_000 and r.n_generations == 2_000
     couples = [(g, f) for g in r.graines for f in r.facteurs]
-    assert sum(f > 1 for _, f in couples) == 6
-    assert len(couples) == 9 and len(couples) * len(r.pas) == 36
+    assert sum(f > 1 for _, f in couples) == 9
+    assert len(couples) == 12 and len(couples) * len(r.pas) == 48
 
 
-@pytest.mark.parametrize("facteur", (1, 2, 4))
+@pytest.mark.parametrize("facteur", (1, 2, 4, 6))
 def test_memes_architectures_entre_jeux(facteur):
     def initialiser(source):
         reglages = configurer(source)
@@ -50,13 +50,15 @@ def test_normalisation_et_decodage():
     torch.testing.assert_close(decoder(normalises, ae, statistiques), ae.decoder(ae.encoder(images)[0]))
 
 
-def test_ddim_deterministe_et_bruits_reutilises():
+@pytest.mark.parametrize("facteur,cote", [(1, 32), (6, 6)])
+def test_ddim_deterministe_et_bruits_reutilises(facteur, cote):
     reglages = replace(configurer(), lot=2, n_generations=3)
-    _, unet = construire(1)
-    bruits = bruits_initiaux(reglages, 1, 0, "cpu")
+    ae, unet = construire(facteur)
+    bruits = bruits_initiaux(reglages, facteur, 0, "cpu")
+    assert bruits.shape == (3, 1, cote, cote)
     attendu = bruits.clone()
     def simuler(pas):
-        return generer(unet.eval(), None, (0, 1), bruits, pas, reglages)[0]
+        return generer(unet.eval(), ae, (0, 1), bruits, pas, reglages)[0]
     premier = simuler(2)
     simuler(4)
     torch.testing.assert_close(bruits, attendu)

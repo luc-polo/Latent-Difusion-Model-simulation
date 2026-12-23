@@ -38,6 +38,7 @@ def test_angle_circulaire_et_filtrage():
     mesures = np.array([[0, 0, 0, 0, 0], [8, 8, 4, np.deg2rad(1), 0.9]])
     assert erreurs(mesures, verite, 0.9)["angle_deg"] == pytest.approx(2)
     assert comparer(mesures, mesures, 0.9)["invalides_pct"] == 50
+    assert np.isnan(comparer(mesures, mesures, 0.9)["erreur_covariance_px2"])
 
 
 def test_distances_et_attribution():
@@ -48,6 +49,8 @@ def test_distances_et_attribution():
     formes[:, 2] += 1
     formes[:, 3] = 0
     bilan = comparer(formes, reference, 0.8)
+    assert bilan["erreur_moyenne_px"] == pytest.approx(16)
+    assert bilan["erreur_covariance_px2"] == pytest.approx(0)
     assert bilan["positions_px"] == pytest.approx(16 * 2 / np.pi, rel=1e-4)
     assert bilan["rayons_px"] == pytest.approx(1)
     assert bilan["angles_tv"] == pytest.approx(23 / 24)
