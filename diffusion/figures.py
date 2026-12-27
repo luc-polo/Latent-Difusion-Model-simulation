@@ -157,12 +157,28 @@ def _reconstruction(axe, reglages, groupes, facteurs):
     for i, f in enumerate(facteurs):
         valeur, ecart = _statistiques([ligne["mse_reconstruction"] for ligne in groupes[f, reglages.pas[0]]])
         axe.errorbar(i, valeur, yerr=ecart, fmt="o", color=COULEURS[f], capsize=6, markersize=8)
-        axe.annotate(f"{valeur:.3g}".replace(".", ","), (i, valeur + ecart),
+        texte = np.format_float_positional(valeur, precision=3, fractional=False, trim="-")
+        axe.annotate(texte.replace(".", ","), (i, valeur + ecart),
                      xytext=(0, 8), textcoords="offset points", ha="center", color=COULEURS[f])
     axe.set(title="Reconstruction du test", ylabel="MSE par pixel sur [−1, 1] · échelle log", yscale="log")
     axe.set_xticks(range(len(facteurs)), [f"VAE · f = {f}" for f in facteurs])
     axe.margins(x=0.45, y=0.2)
     axe.grid(axis="y", alpha=0.25)
+
+
+def _ecarts_test(reglages, groupes, facteurs, temoin):
+    taille = (12.5, 5.25) if reglages.donnees == "pacman" else (14, 5)
+    figure, axes = plt.subplots(1, 3 if facteurs else 2, figsize=taille, layout="constrained")
+    if facteurs:
+        _reconstruction(axes[0], reglages, groupes, facteurs)
+    images, dernier = axes[-2:]
+    _courbe(images, reglages, groupes, "images_sw1", "Images · Wasserstein-1 projetée", temoin=temoin)
+    if reglages.donnees == "pacman":
+        _courbe(dernier, reglages, groupes, "positions_px", QUALITE["positions_px"], temoin=temoin)
+    else:
+        _courbe(dernier, reglages, groupes, "contraste_w1", "Contraste local · Wasserstein-1", temoin=temoin)
+    figure.legend(*images.get_legend_handles_labels(), loc="outside right center", frameon=False)
+    return figure
 
 
 def tracer(dossier, reglages, lignes, exemples, formes, reference, temoin=None):
@@ -215,18 +231,21 @@ def tracer(dossier, reglages, lignes, exemples, formes, reference, temoin=None):
     sauver(figure, "temps", "Temps de calcul", note_temps)
 
     facteurs = [f for f in reglages.facteurs if f != 1]
-    figure, axes = plt.subplots(1, 3 if facteurs else 2, figsize=(14, 5), layout="constrained")
-    if facteurs:
-        _reconstruction(axes[0], reglages, groupes, facteurs)
-    if not pacman:
-        images, contraste = axes[-2:]
-        _courbe(images, reglages, groupes, "images_sw1", "Images · Wasserstein-1 projetée", temoin=temoin)
-        _courbe(contraste, reglages, groupes, "contraste_w1", "Contraste local · Wasserstein-1", temoin=temoin)
-        figure.legend(*images.get_legend_handles_labels(), loc="outside right center", frameon=False)
+    figure = _ecarts_test(reglages, groupes, facteurs, temoin)
+    if pacman:
+        effectif = f"{reglages.n_generations:,}".replace(",", " ")
+        sauver(figure, "qualite", "Pac-Man   ·   Écarts au test",
+               f"{resume}   ·   {effectif} images par génération   ·   "
+               "SW1 sur toutes les images   ·   Centres des formes valides uniquement")
+    else:
         sauver(figure, "qualite", "Écarts au jeu de test",
                f"{resume}   ·   {reglages.n_generations} images par génération   ·   "
                "Validation contre test en pointillés   ·   Plus bas = plus proche du test")
         return
+
+    figure, axes = plt.subplots(1, 3 if facteurs else 2, figsize=(14, 5), layout="constrained")
+    if facteurs:
+        _reconstruction(axes[0], reglages, groupes, facteurs)
 
     moyenne, covariance = axes[-2:]
     _courbe(moyenne, reglages, groupes, "erreur_moyenne_px", "Moyenne des centres · distance (px)", temoin=temoin)

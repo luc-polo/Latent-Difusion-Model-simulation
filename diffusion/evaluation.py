@@ -47,11 +47,22 @@ def resumer(lignes):
         yield resume
 
 
+def wasserstein_images(images, images_test):
+    """SW1 sur les pixels, avec les mêmes 128 directions unitaires pour chaque comparaison."""
+    pixels = images.reshape(len(images), -1)
+    test = images_test.reshape(len(images_test), -1)
+    directions = np.random.default_rng(2026).standard_normal((test.shape[1], 128))
+    directions /= np.linalg.norm(directions, axis=0)
+    projections, reference = pixels @ directions, test @ directions
+    return np.mean([wasserstein_distance(x, y) for x, y in zip(projections.T, reference.T)])
+
+
 class EvaluationPacman:
     def __init__(self, reglages, validation, test, dossier):
         self.centres = reglages.centres
         calibration = extraire(validation.images)
         self.seuil = calibrer(calibration, reglages.quantile_iou)
+        self.images_test = test.images
         self.test = extraire(test.images)
         self.reference = valides(self.test, self.seuil)
         autre = second_temoin(reglages)
@@ -76,26 +87,21 @@ class EvaluationPacman:
         bilan["n_valides"] = len(formes)
         for i, part in enumerate(proportions(formes, self.centres), start=1):
             bilan[f"mode_{i}_pct"] = 100 * part
+        # Conserver les 32 × 32 pixels de toutes les images, même celles sans forme valide.
+        bilan["images_sw1"] = wasserstein_images(images, self.images_test)
         return bilan, formes
 
 
 def evaluer_fashion(images, images_test, etiquettes_test=None):
     """Comparer deux distributions d'images sans appariement ni étiquettes."""
-    # Mêmes projections unitaires pour les témoins, tous les facteurs et toutes les graines.
-    directions = np.random.default_rng(2026).standard_normal((28 * 28, 128))
-    directions /= np.linalg.norm(directions, axis=0)
+    def contraste(pixels):
+        return sum(np.abs(np.diff(pixels, axis=a)).mean(axis=(1, 2)) for a in (1, 2)) / 2
 
-    def decrire(lot):
-        pixels = lot[:, 0, 2:-2, 2:-2]  # Retirer le cadre ajouté par preparer_fashion.
-        projections = pixels.reshape(len(lot), -1) @ directions
-        contraste = sum(np.abs(np.diff(pixels, axis=a)).mean(axis=(1, 2)) for a in (1, 2)) / 2
-        return projections, contraste
-
-    projections, contraste = decrire(images)
-    reference, contraste_test = decrire(images_test)
+    # Retirer le cadre ajouté par preparer_fashion.
+    pixels, test = images[:, 0, 2:-2, 2:-2], images_test[:, 0, 2:-2, 2:-2]
     return dict(
-        images_sw1=np.mean([wasserstein_distance(x, y) for x, y in zip(projections.T, reference.T)]),
-        contraste_w1=wasserstein_distance(contraste, contraste_test),
+        images_sw1=wasserstein_images(pixels, test),
+        contraste_w1=wasserstein_distance(contraste(pixels), contraste(test)),
     )
 
 

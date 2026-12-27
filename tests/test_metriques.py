@@ -1,8 +1,24 @@
 import numpy as np
 import pytest
 
-from diffusion.donnees import dessiner
+from diffusion.donnees import Jeu, dessiner
+from diffusion.evaluation import EvaluationPacman
 from diffusion.metriques import calibrer, comparer, erreurs, extraire, proportions, valides
+from diffusion.reglages import Reglages
+
+
+def test_sw1_pacman_inclut_les_rejets_et_les_bords(tmp_path):
+    parametres = np.array([[8, 8, 4, 0], [24, 24, 4, np.pi]])
+    test = Jeu(dessiner(parametres), parametres)
+    evaluation = EvaluationPacman(Reglages(n_test=2), test, test, tmp_path)
+    images = test.images[::-1].copy()
+    assert evaluation.mesurer(images)[0]["images_sw1"] == pytest.approx(0)
+
+    # Un point isolé au bord invalide les deux formes, mais la SW1 reste calculable.
+    images[:, 0, 0, 0] = 1
+    bilan, _ = evaluation.mesurer(images)
+    assert bilan["n_valides"] == 0
+    assert 0 < bilan["images_sw1"] < np.inf
 
 
 def test_precision_sur_un_jeu_distinct_de_la_calibration():
